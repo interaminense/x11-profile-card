@@ -1,0 +1,240 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --surface: #ffffff;
+    --ink: #1d1d1f;
+    --ink-3: #6e6e73;
+    --rule-strong: #d1d1d6;
+    --sunken: #ececf0;
+    --github: #1f7a37;
+    --claude: #c4562e;
+    --shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.10);
+    --shadow-pop: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.06), 0 12px 36px rgba(0, 0, 0, 0.14);
+    --ease-out: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  }
+
+  html, body {
+    margin: 0;
+    background: transparent;
+    font-family: "Schibsted Grotesk", "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    cursor: default;
+  }
+
+  /* Transparent room around the card for the tilt and the raised shadow. */
+  .stage {
+    display: inline-block;
+    padding: 48px;
+    perspective: 1000px;
+  }
+
+  .card {
+    box-sizing: border-box;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+    transform-style: preserve-3d;
+    transition: transform 400ms var(--ease-out), box-shadow 200ms var(--ease-out);
+    cursor: pointer;
+  }
+
+  .card[data-tilting] {
+    box-shadow: var(--shadow-pop);
+    transition: transform 120ms var(--ease-out), box-shadow 200ms var(--ease-out);
+  }
+
+  .photo, .name, .bio, .graphs {
+    transition: transform 200ms var(--ease-out);
+  }
+
+  .photo {
+    width: 72px;
+    height: 72px;
+    margin: 4px 0;
+    border-radius: 50%;
+    background: var(--sunken) center / cover no-repeat;
+  }
+
+  .name {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--ink);
+    font-size: 15pt;
+    font-weight: 600;
+  }
+
+  .bio {
+    color: var(--ink-3);
+    font-size: 11pt;
+    line-height: 1.4;
+    text-align: center;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+
+  .bio:empty { display: none; }
+
+  .graphs {
+    display: flex;
+    justify-content: center;
+    gap: 32px;
+    margin-top: 12px;
+  }
+
+  .graphs:empty { display: none; }
+
+  /* Layers rise toward the viewer while the card tilts. */
+  .card[data-tilting] .photo { transform: translateZ(40px); }
+  .card[data-tilting] .name { transform: translateZ(28px); }
+  .card[data-tilting] .bio { transform: translateZ(18px); }
+  .card[data-tilting] .graphs { transform: translateZ(14px); }
+
+  .graph { display: flex; flex-direction: column; gap: 6px; }
+
+  .graph-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 9pt;
+  }
+
+  .graph-title { color: var(--ink); font-weight: 600; }
+  .graph-total { color: var(--ink-3); }
+
+  .graph[data-source='github'] { --hue: var(--github); }
+  .graph[data-source='claude'] { --hue: var(--claude); }
+
+  .cell { fill: var(--sunken); }
+  .cell[data-level='1'] { fill: color-mix(in srgb, var(--hue) 30%, var(--sunken)); }
+  .cell[data-level='2'] { fill: color-mix(in srgb, var(--hue) 55%, var(--sunken)); }
+  .cell[data-level='3'] { fill: color-mix(in srgb, var(--hue) 78%, var(--sunken)); }
+  .cell[data-level='4'] { fill: var(--hue); }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="card">
+    <div class="photo"></div>
+    <div class="name">__NAME__</div>
+    <div class="bio">__BIO__</div>
+    <div class="graphs"></div>
+  </div>
+</div>
+<script>
+  // {photo, days: [[day, github, claude], ...] from a Sunday, width}
+  const CARD = __CARD__
+  const CELL = 10
+  const GAP = 2
+  const MAX_TILT = 10
+
+  const stage = document.querySelector('.stage')
+  const card = document.querySelector('.card')
+  const post = (message) => window.webkit.messageHandlers.card.postMessage(message)
+
+  card.style.width = `${CARD.width}px`
+  if (CARD.photo) document.querySelector('.photo').style.backgroundImage = `url("${encodeURI(CARD.photo)}")`
+
+  // 0 for no activity, then 1-4 by the quartiles of the active days.
+  const quartileScale = (values) => {
+    const active = values.filter((v) => v > 0).sort((a, b) => a - b)
+    const at = (q) => active[Math.min(active.length - 1, Math.floor(q * active.length))] ?? 0
+    const [q1, q2, q3] = [at(0.25), at(0.5), at(0.75)]
+
+    return (v) => (v <= 0 ? 0 : v <= q1 ? 1 : v <= q2 ? 2 : v <= q3 ? 3 : 4)
+  }
+
+  const dayLong = (day) =>
+    new Date(`${day}T12:00:00`).toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' })
+
+  const graph = (source, title, unit, index) => {
+    const values = CARD.days.map((d) => d[index])
+    const level = quartileScale(values)
+    const total = values.reduce((sum, v) => sum + v, 0)
+    const weeks = Math.ceil(CARD.days.length / 7)
+    const ns = 'http://www.w3.org/2000/svg'
+    const svg = document.createElementNS(ns, 'svg')
+    svg.setAttribute('width', weeks * (CELL + GAP) - GAP)
+    svg.setAttribute('height', 7 * (CELL + GAP) - GAP)
+
+    CARD.days.forEach(([day], i) => {
+      const rect = document.createElementNS(ns, 'rect')
+      rect.setAttribute('class', 'cell')
+      rect.setAttribute('x', Math.floor(i / 7) * (CELL + GAP))
+      rect.setAttribute('y', (i % 7) * (CELL + GAP))
+      rect.setAttribute('width', CELL)
+      rect.setAttribute('height', CELL)
+      rect.setAttribute('rx', 2)
+      rect.dataset.level = level(values[i])
+      const tip = document.createElementNS(ns, 'title')
+      tip.textContent = `${dayLong(day)} · ${values[i].toLocaleString('en')} ${unit}`
+      rect.append(tip)
+      svg.append(rect)
+    })
+
+    const box = document.createElement('div')
+    box.className = 'graph'
+    box.dataset.source = source
+    const head = document.createElement('div')
+    head.className = 'graph-head'
+    head.innerHTML = '<span class="graph-title"></span><span class="graph-total"></span>'
+    head.firstChild.textContent = title
+    head.lastChild.textContent = total.toLocaleString('en')
+    box.append(head, svg)
+
+    return box
+  }
+
+  if (CARD.days.length) {
+    document.querySelector('.graphs').append(
+      graph('github', 'GitHub', 'contributions', 1),
+      graph('claude', 'Claude', 'tool calls', 2),
+    )
+  }
+
+  // The card turns toward the pointer, up to MAX_TILT degrees at its edges:
+  // the edge under the pointer dips away, the opposite edge rises.
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
+  const round = (v) => Math.round(v * 100) / 100
+
+  stage.addEventListener('pointermove', (event) => {
+    const box = card.getBoundingClientRect()
+    const nx = clamp(((event.clientX - box.left) / box.width) * 2 - 1, -1, 1)
+    const ny = clamp(((event.clientY - box.top) / box.height) * 2 - 1, -1, 1)
+
+    card.style.setProperty('--tilt-x', `${round(-ny * MAX_TILT) || 0}deg`)
+    card.style.setProperty('--tilt-y', `${round(nx * MAX_TILT) || 0}deg`)
+    card.dataset.tilting = ''
+  })
+
+  const reset = (window.resetTilt = () => {
+    card.style.removeProperty('--tilt-x')
+    card.style.removeProperty('--tilt-y')
+    delete card.dataset.tilting
+  })
+
+  stage.addEventListener('pointerleave', reset)
+  stage.addEventListener('pointercancel', reset)
+  card.addEventListener('click', () => post('open'))
+
+  const report = () => post(`size:${stage.offsetWidth}x${stage.offsetHeight}`)
+  document.fonts.ready.then(report)
+  new ResizeObserver(report).observe(stage)
+</script>
+</body>
+</html>

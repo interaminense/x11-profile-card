@@ -1,0 +1,14 @@
+[Unit]
+Description=x11-profile-card desktop card
+After=graphical-session.target
+
+[Service]
+Type=simple
+# install.sh writes the DISPLAY of the session it runs in.
+Environment=DISPLAY=@DISPLAY@
+ExecStart=%h/.local/bin/x11-profile-card
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
